@@ -2,10 +2,13 @@
 """Merge translated SRT chunks and validate them against the source SRT."""
 
 import argparse
+import difflib
 import re
 import shutil
+import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True  # keep the skill directory free of __pycache__
 from split_srt import (
     WORKDIR_MARKER,
     WORKDIR_MARKER_CONTENT,
@@ -15,6 +18,46 @@ from split_srt import (
 
 
 TRANSLATED_CHUNK_RE = re.compile(r"translated_part(\d+)\.srt", re.IGNORECASE)
+# Text-line order inside each bilingual cue (any language pair).
+ORDERS = ("source-first", "target-first")
+DEFAULT_ORDER = "source-first"
+ORDER_HELP = (
+    "Text-line order per cue: source-first = original line above the translation (default), "
+    "target-first = translation above the original"
+)
+
+
+def check_order(order):
+    if order not in ORDERS:
+        raise ValueError(f"Unknown line order {order!r}; use one of {', '.join(ORDERS)}")
+
+
+def comparable(text):
+    """Casefolded letters and digits only, so punctuation and spacing fixes are ignored."""
+    return "".join(char for char in text.casefold() if char.isalnum())
+
+
+def check_layout(source_blocks, line_pairs, order):
+    """Reject files whose lines are mostly in the opposite order, for any language pair.
+
+    Each cue votes for whichever line is closer to its source text; ties such as
+    numbers or names that are identical in both languages abstain.
+    """
+    swapped, kept = [], 0
+    for (index, _, body), (source_line, target_line) in zip(source_blocks, line_pairs):
+        source = comparable(body)
+        as_source = difflib.SequenceMatcher(None, source, comparable(source_line)).ratio()
+        as_target = difflib.SequenceMatcher(None, source, comparable(target_line)).ratio()
+        if as_target > as_source:
+            swapped.append(index)
+        elif as_source > as_target:
+            kept += 1
+    if len(swapped) > kept:
+        other = ORDERS[1 - ORDERS.index(order)]
+        raise ValueError(
+            f"{len(swapped)} of {len(line_pairs)} cues (first: block {swapped[0]}) look like {other} "
+            f"line order, but {order} was expected; pass the matching --order"
+        )
 
 
 def translated_chunk_files(chunks_dir):
@@ -63,13 +106,19 @@ def read_bilingual_srt(path):
     return parse_srt(content, str(path))
 
 
-def validate_against_source(source_blocks, translated_blocks):
+def validate_against_source(source_blocks, translated_blocks, order=DEFAULT_ORDER, detect_swap=True):
+    """Check bilingual blocks against the source; ``order`` is their text-line layout.
+
+    ``detect_swap`` compares each line with the source to catch a wrong ``order``; callers
+    that place the lines themselves can skip it.
+    """
+    check_order(order)
     if len(translated_blocks) != len(source_blocks):
         raise ValueError(
             f"Block count mismatch: source has {len(source_blocks)}, translation has {len(translated_blocks)}"
         )
 
-    formatted_blocks = []
+    formatted_blocks, line_pairs = [], []
     for source, translated in zip(source_blocks, translated_blocks):
         source_index, source_timestamp, _ = source
         translated_index, translated_timestamp, translated_body = translated
@@ -88,9 +137,11 @@ def validate_against_source(source_blocks, translated_blocks):
                 f"Block {source_index} must contain exactly two non-empty text lines; "
                 f"found {len(text_lines)}"
             )
-        english, chinese = text_lines
-        formatted_blocks.append(f"{source_index}\n{source_timestamp}\n{english}\n{chinese}")
+        line_pairs.append(text_lines if order == "source-first" else text_lines[::-1])
+        formatted_blocks.append(f"{source_index}\n{source_timestamp}\n" + "\n".join(text_lines))
 
+    if detect_swap:
+        check_layout(source_blocks, line_pairs, order)
     return formatted_blocks
 
 
@@ -119,7 +170,9 @@ def validate_cleanup_target(chunks_dir, source_path, output_path):
     return chunks_dir
 
 
-def merge_and_validate(source_path, chunks_dir, output_path, overwrite=False, keep_workdir=False):
+def merge_and_validate(
+    source_path, chunks_dir, output_path, overwrite=False, keep_workdir=False, order=DEFAULT_ORDER
+):
     source_path = Path(source_path).resolve()
     output_path = Path(output_path).resolve()
     if output_path == source_path:
@@ -135,14 +188,14 @@ def merge_and_validate(source_path, chunks_dir, output_path, overwrite=False, ke
 
     source_blocks = read_srt(source_path)
     translated_blocks = read_translated_chunks(chunks_dir)
-    formatted_blocks = validate_against_source(source_blocks, translated_blocks)
+    formatted_blocks = validate_against_source(source_blocks, translated_blocks, order)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8", newline="\n") as handle:
         handle.write("\n\n".join(formatted_blocks) + "\n")
 
     duration = source_blocks[-1][1].split(" --> ", 1)[1]
-    print(f"[STRUCTURE PASS] Wrote {len(formatted_blocks)} bilingual blocks through {duration}")
+    print(f"[STRUCTURE PASS] Wrote {len(formatted_blocks)} {order} bilingual blocks through {duration}")
     print("Semantic alignment is not checked by this script.")
     print(f"Output: {output_path}")
     if cleanup_target is not None:
@@ -150,7 +203,7 @@ def merge_and_validate(source_path, chunks_dir, output_path, overwrite=False, ke
         print(f"[PASS] Removed temporary work directory: {cleanup_target}")
 
 
-def validate_completed_file(source_path, input_path):
+def validate_completed_file(source_path, input_path, order=DEFAULT_ORDER):
     source_path = Path(source_path).resolve()
     input_path = Path(input_path).resolve()
     if input_path == source_path:
@@ -158,9 +211,9 @@ def validate_completed_file(source_path, input_path):
 
     source_blocks = read_srt(source_path)
     translated_blocks = read_bilingual_srt(input_path)
-    validate_against_source(source_blocks, translated_blocks)
+    validate_against_source(source_blocks, translated_blocks, order)
     duration = source_blocks[-1][1].split(" --> ", 1)[1]
-    print(f"[STRUCTURE PASS] Validated {len(translated_blocks)} bilingual blocks through {duration}")
+    print(f"[STRUCTURE PASS] Validated {len(translated_blocks)} {order} bilingual blocks through {duration}")
     print("Semantic alignment is not checked by this script.")
     print(f"Output: {input_path}")
 
@@ -172,6 +225,7 @@ def main():
     mode.add_argument("--input", "-i", help="Completed bilingual SRT to validate in place")
     mode.add_argument("--chunks-dir", "-d", help="Marked directory containing translated chunks")
     parser.add_argument("--output", "-o", help="Final bilingual SRT path for chunk merging")
+    parser.add_argument("--order", choices=ORDERS, default=DEFAULT_ORDER, help=ORDER_HELP)
     parser.add_argument("--overwrite", action="store_true", help="Replace an existing output file")
     parser.add_argument(
         "--keep-workdir",
@@ -186,7 +240,7 @@ def main():
                 parser.error("--output is only used with --chunks-dir")
             if args.overwrite or args.keep_workdir:
                 parser.error("--overwrite and --keep-workdir are only used with --chunks-dir")
-            validate_completed_file(args.source, args.input)
+            validate_completed_file(args.source, args.input, args.order)
         else:
             if not args.output:
                 parser.error("--output is required with --chunks-dir")
@@ -196,6 +250,7 @@ def main():
                 args.output,
                 args.overwrite,
                 args.keep_workdir,
+                args.order,
             )
     except (OSError, UnicodeError, ValueError) as exc:
         parser.exit(1, f"error: {exc}\n")

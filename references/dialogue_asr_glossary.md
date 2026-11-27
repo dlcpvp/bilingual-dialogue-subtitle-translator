@@ -1,6 +1,6 @@
 # Conservative Dialogue ASR Correction Guide
 
-The English subtitles may come from speech recognition and contain missing punctuation, homophones, malformed names, or words that conflict with the local topic. Without audio, correct them conservatively.
+The source subtitles may come from speech recognition and contain missing punctuation, homophones, malformed names, or words that conflict with the local topic. Without audio, correct them conservatively.
 
 ## Evidence required
 
@@ -17,9 +17,9 @@ Use exceptional caution with negation, numbers, grades, dates, units, personal n
 
 ## Historical examples, not replacement rules
 
-The following pairs illustrate contextual reasoning from particular recordings. Never search-and-replace them globally or reuse a correction merely because it appears here:
+The following English pairs illustrate contextual reasoning from particular recordings. Never search-and-replace them globally or reuse a correction merely because it appears here:
 
-| Raw ASR text | Possible intended English | Context that could support it |
+| Raw ASR text | Possible intended wording | Context that could support it |
 | --- | --- | --- |
 | `play your eyes` | `plagiarize` | discussion of citation or academic integrity |
 | `a few waves` | `a few A's` | discussion of grades or grading curves |
@@ -28,7 +28,7 @@ The following pairs illustrate contextual reasoning from particular recordings. 
 | `freedom in the streets` | `Freedom Industries` | discussion of the 2014 West Virginia chemical spill |
 | `Couple Joe` | `cup of joe` | discussion of coffee |
 
-These examples are candidates only. The actual transcript context remains the deciding evidence.
+Other languages have their own homophones and segmentation errors; apply the same evidence standard. These examples are candidates only. The actual transcript context remains the deciding evidence.
 
 ## Spoken-language handling
 
@@ -36,4 +36,4 @@ These examples are candidates only. The actual transcript context remains the de
 - A filler sound with no semantic role may be omitted, but do not polish the speaker into a different argument.
 - Do not move words between SRT cues even when a sentence crosses a timestamp boundary.
 - Do not silently turn an awkward or mistaken statement into a textbook-correct claim.
-- Keep the corrected English and Chinese meaning aligned within each cue.
+- Keep the corrected source line and its translation aligned within each cue.
